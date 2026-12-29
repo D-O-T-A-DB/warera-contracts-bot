@@ -3,9 +3,9 @@
 // Runs on GitHub Actions. No dependencies (Node 18+ global fetch).
 //
 // Two rooms, two webhooks:
-//   DISCORD_WEBHOOK_CONTRACTS -> one boxed message per contract: rate per million,
+//   DISCORD_WEBHOOK_CONTRACTS -> one plain message per contract: rate per million,
 //                                damage in millions, battle link
-//   DISCORD_WEBHOOK_PILL      -> one boxed message at the hour the admin set: the role
+//   DISCORD_WEBHOOK_PILL      -> one plain message at the hour the admin set: the role
 //                                mention and the pill line, nothing else
 // Each message goes only to its own webhook. If that webhook is missing or malformed the
 // message fails loudly and is never sent to the other room.
@@ -154,15 +154,6 @@ function battleLink(auction) {
   return `${BATTLE_URL_BASE}${id}`;
 }
 
-// Box width, in characters between the corners. Both messages use the same box.
-const BOX_WIDTH = 30;
-const BOX_TOP = `╔${"═".repeat(BOX_WIDTH)}╗`;
-const BOX_BOTTOM = `╚${"═".repeat(BOX_WIDTH)}╝`;
-
-function boxed(title) {
-  return [BOX_TOP, title, BOX_BOTTOM].join("\n");
-}
-
 // The scheduled hour is 24-hour (16); the message reads 12-hour (4). Midnight becomes 12,
 // noon stays 12, and morning hours carry a word so "4" is never ambiguous.
 function hour12(hour) {
@@ -172,29 +163,30 @@ function hour12(hour) {
   return `${h}`;
 }
 
-// One contract = one message: rate per million, damage in millions, battle link.
+// One contract = one plain message: rate per million, damage in millions, battle link.
 function contractMessage(auction) {
   const perMillion = typeof auction.currentPerK === "number" ? auction.currentPerK * 1000 : null;
   return [
-    boxed("   🚨 STRIKE CONTRACT ALERT 🚨"),
+    "## 🚨 STRIKE CONTRACT ALERT 🚨",
     "",
-    `> 📜 **العقد:** \`${fmtNum(perMillion)} في المليون\``,
-    `> 💥 **الضرر المطلوب:** \`${damageSize(auction.minimumDamage)}\``,
+    `> 📜 **العقد:** **${fmtNum(perMillion)} في المليون** 🔥`,
+    `> 💥 **الضرر المطلوب:** **${damageSize(auction.minimumDamage)}** ⚡`,
     "",
     "🔗 **رابط المعركة:**",
     battleLink(auction) || "مفيش لينك معركة للعقد ده",
   ].join("\n");
 }
 
-// The pill message stands alone: the role mention, the box, and the pill line.
+// The pill stands alone: the role mention on its own line, a header, then one quoted line.
 function pillMessage(config) {
-  const roleMention = config.roleId ? `<@&${config.roleId}>` : "";
-  const lines = [
-    boxed("   ⏰ STRIKE PILL TIME ⏰"),
+  return [
+    config.roleId ? `<@&${config.roleId}>` : null,
+    "## ⏰ STRIKE PILL TIME ⏰",
     "",
     `> ⏰ **الساعة ${hour12(config.hour)}** — خذو البيل واضربو ساعة بساعة`,
-  ];
-  return roleMention ? [roleMention, ...lines].join("\n") : lines.join("\n");
+  ]
+    .filter((line) => line !== null)
+    .join("\n");
 }
 
 // ---------- sending ----------
