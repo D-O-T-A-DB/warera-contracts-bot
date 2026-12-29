@@ -1,0 +1,66 @@
+name: WarEra MU contracts to Discord
+
+on:
+  schedule:
+    # every 5 minutes (GitHub runs in UTC; the bot reads the hour from config.json in its own timezone)
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      find_mu:
+        description: "Optional: MU name to look up. Prints its id and does not post anything."
+        required: false
+        default: ""
+
+# Keep the default token read-only. The scheduled posting job overrides this because it commits state.json.
+permissions:
+  contents: read
+
+concurrency:
+  group: warera-mu-contracts
+  cancel-in-progress: false
+
+jobs:
+  find-mu:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.find_mu != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Look up an MU id
+        env:
+          FIND_MU: ${{ inputs.find_mu }}
+        run: node find-mu.mjs "$FIND_MU"
+
+  post:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.find_mu == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Run the bot
+        env:
+          DISCORD_WEBHOOK_CONTRACTS: ${{ secrets.DISCORD_WEBHOOK_CONTRACTS }}
+          DISCORD_WEBHOOK_PILL: ${{ secrets.DISCORD_WEBHOOK_PILL }}
+          DISCORD_ROLE_ID: ${{ secrets.DISCORD_ROLE_ID }}
+        run: node bot.mjs
+      - name: Save state back to the repo
+        run: |
+          if [ -z "$(git status --porcelain state.json)" ]; then
+            echo "state.json unchanged"
+            exit 0
+          fi
+          git config user.name "warera-contract-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state.json
+          git commit -m "state: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+          git push
