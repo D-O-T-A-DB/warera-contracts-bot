@@ -139,12 +139,13 @@ function fmtNum(n) {
   return String(Math.round(n * 100) / 100);
 }
 
-function damageSize(damage) {
+// Compact damage for the message: 20,000,000 -> "20M", 500,000 -> "500K".
+function damageCompact(damage) {
   if (typeof damage !== "number" || !Number.isFinite(damage) || damage <= 0) return "?";
   const millions = damage / 1e6;
-  if (millions >= 1) return `${fmtNum(millions)} مليون`;
+  if (millions >= 1) return `${fmtNum(millions)}M`;
   const thousands = damage / 1e3;
-  if (thousands >= 1) return `${fmtNum(thousands)} ألف`;
+  if (thousands >= 1) return `${fmtNum(thousands)}K`;
   return String(damage);
 }
 
@@ -152,6 +153,26 @@ function battleLink(auction) {
   const id = typeof auction.battle === "string" ? auction.battle.trim() : "";
   if (!/^[a-f0-9]{24}$/i.test(id)) return null;
   return `${BATTLE_URL_BASE}${id}`;
+}
+
+// Box width, in characters between the corners. Both messages use the same box.
+const BOX_WIDTH = 30;
+const BOX_TOP = `╔${"═".repeat(BOX_WIDTH)}╗`;
+const BOX_BOTTOM = `╚${"═".repeat(BOX_WIDTH)}╝`;
+
+// The box lives inside a fenced code block so Discord preserves the leading spaces.
+// Measure title width by code point, counting each title emoji as two monospace columns.
+function displayWidth(text) {
+  let width = 0;
+  for (const char of text) {
+    width += char.codePointAt(0) >= 0x2190 ? 2 : 1;
+  }
+  return width;
+}
+
+function boxed(title) {
+  const pad = " ".repeat(Math.max(0, Math.round((BOX_WIDTH - displayWidth(title)) / 2)));
+  return ["```", BOX_TOP, `${pad}${title}`, BOX_BOTTOM, "```"].join("\n");
 }
 
 // The scheduled hour is 24-hour (16); the message reads 12-hour (4). Midnight becomes 12,
@@ -163,25 +184,25 @@ function hour12(hour) {
   return `${h}`;
 }
 
-// One contract = one plain message: rate per million, damage in millions, battle link.
+// One contract = one message: rate per million, damage in millions, battle link.
 function contractMessage(auction) {
   const perMillion = typeof auction.currentPerK === "number" ? auction.currentPerK * 1000 : null;
   return [
-    "## 🚨 STRIKE CONTRACT ALERT 🚨",
+    boxed("🚨 STRIKE CONTRACT ALERT 🚨"),
     "",
-    `> 📜 **العقد:** **${fmtNum(perMillion)} في المليون** 🔥`,
-    `> 💥 **الضرر المطلوب:** **${damageSize(auction.minimumDamage)}** ⚡`,
+    `> 📜 Contract: **${fmtNum(perMillion)}/M** 🔥`,
+    `> 💥 Damage Required: **${damageCompact(auction.minimumDamage)}** ⚡`,
     "",
-    "🔗 **رابط المعركة:**",
+    "🔗 Battle Link:",
     battleLink(auction) || "مفيش لينك معركة للعقد ده",
   ].join("\n");
 }
 
-// The pill stands alone: the role mention on its own line, a header, then one quoted line.
+// The pill stands alone: the role mention on its own line, the box, then the pill line.
 function pillMessage(config) {
   return [
     config.roleId ? `<@&${config.roleId}>` : null,
-    "## ⏰ STRIKE PILL TIME ⏰",
+    boxed("⏰ STRIKE PILL TIME ⏰"),
     "",
     `> ⏰ **الساعة ${hour12(config.hour)}** — خذو البيل واضربو ساعة بساعة`,
   ]
