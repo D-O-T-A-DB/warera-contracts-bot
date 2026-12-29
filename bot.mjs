@@ -25,6 +25,7 @@ const WEBHOOK_CONTRACTS = process.env.DISCORD_WEBHOOK_CONTRACTS || "";
 const WEBHOOK_PILL = process.env.DISCORD_WEBHOOK_PILL || "";
 const ROLE_ID = process.env.DISCORD_ROLE_ID || "";
 const DRY_RUN = process.env.DRY_RUN === "1";
+const WEBHOOK_USERNAME = "​꧁༺ STRIKE WARLORD ༻꧂";
 
 const DEFAULT_CONFIG = {
   hour: 20,
@@ -198,7 +199,7 @@ async function postMessages(messages, kind, allowedMentions, delayMs = 0) {
     const res = await fetch(webhook, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ content, allowed_mentions: allowedMentions }),
+      body: JSON.stringify({ content, username: WEBHOOK_USERNAME, allowed_mentions: allowedMentions }),
       signal: AbortSignal.timeout(20000),
     });
     if (!res.ok) {
