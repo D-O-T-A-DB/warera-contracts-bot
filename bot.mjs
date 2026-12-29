@@ -3,8 +3,10 @@
 // Runs on GitHub Actions. No dependencies (Node 18+ global fetch).
 //
 // Two rooms, two webhooks:
-//   DISCORD_WEBHOOK_CONTRACTS -> contract posts (a new contract showing up on the market)
-//   DISCORD_WEBHOOK_PILL      -> the hourly ping: role mention + the pill line + live contracts
+//   DISCORD_WEBHOOK_CONTRACTS -> one short message per contract: rate per million,
+//                                damage size in millions, battle link
+//   DISCORD_WEBHOOK_PILL      -> one message at the hour the admin set: the role mention
+//                                and the pill line, nothing else
 // Each message goes only to its own webhook. If that webhook is missing or malformed the
 // message fails loudly and is never sent to the other room.
 //
@@ -32,6 +34,10 @@ const DEFAULT_CONFIG = {
   muName: "",
   postNewContracts: false,
 };
+
+// Verified against the game's own frontend: the router has the route /battle/[battleId]
+// and the app builds links as `/battle/${battle._id}`.
+const BATTLE_URL_BASE = "https://app.warera.io/battle/";
 
 const CATCH_UP_HOURS = 2; // if GitHub delays the run past the hour, still ping within this window
 const MAX_PAGES = 20;
@@ -114,37 +120,6 @@ async function fetchActiveAuctions() {
   return [...byId.values()];
 }
 
-const countryCache = new Map();
-const muCache = new Map();
-
-async function countryName(id) {
-  if (!id) return null;
-  if (countryCache.has(id)) return countryCache.get(id);
-  let name = null;
-  try {
-    const data = await trpc("country.getCountryById", { countryId: id });
-    name = data?.name || null;
-  } catch (err) {
-    console.log(`country lookup failed for ${id}: ${err.message}`);
-  }
-  countryCache.set(id, name);
-  return name;
-}
-
-async function muName(id) {
-  if (!id) return null;
-  if (muCache.has(id)) return muCache.get(id);
-  let name = null;
-  try {
-    const data = await trpc("mu.getById", { muId: id });
-    name = data?.name || null;
-  } catch (err) {
-    console.log(`MU lookup failed for ${id}: ${err.message}`);
-  }
-  muCache.set(id, name);
-  return name;
-}
-
 // ---------- MU membership ----------
 
 // A mercenary contract auction is issued for a country, never for an MU. An MU only ever
@@ -156,28 +131,7 @@ function involvesMu(auction, muId) {
   return Array.isArray(auction.bids) && auction.bids.some((bid) => bid && bid.mu === muId);
 }
 
-function isWinning(auction, muId) {
-  return Boolean(muId) && auction.currentWinner === muId;
-}
-
-// ---------- formatting ----------
-
-// Anything the API returns is untrusted text: strip mention syntax so a country or MU name
-// can never ping a role, a user or @everyone.
-function sanitise(text, fallback = "?") {
-  if (typeof text !== "string") return fallback;
-  const clean = text
-    .replace(/<@[!&]?\d+>/g, "")
-    .replace(/<@[!&]?/g, "")
-    .replace(/<#\d+>/g, "")
-    .replace(/@everyone/gi, "everyone")
-    .replace(/@here/gi, "here")
-    .replace(/@/g, "")
-    .replace(/[`*_~|\\]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return clean ? clean.slice(0, 64) : fallback;
-}
+// ---------- message building ----------
 
 function fmtNum(n) {
   if (typeof n !== "number" || !Number.isFinite(n)) return "?";
@@ -193,53 +147,29 @@ function damageSize(damage) {
   return String(damage);
 }
 
-function deadline(iso) {
-  const ms = Date.parse(iso || "");
-  if (!Number.isFinite(ms)) return null;
-  return `<t:${Math.floor(ms / 1000)}:R>`;
+function battleLink(auction) {
+  const id = typeof auction.battle === "string" ? auction.battle.trim() : "";
+  if (!/^[a-f0-9]{24}$/i.test(id)) return null;
+  return `${BATTLE_URL_BASE}${id}`;
 }
 
-function contractLine(auction, names, muId) {
-  const bits = [];
-  bits.push(`• **${sanitise(names.country || auction.forCountry)}**`);
-  // currentPerK is money per 1,000 damage; the post shows the rate per 1,000,000 damage.
+// One contract = one short message: rate per million, size in millions, battle link.
+function contractMessage(auction) {
   const perMillion = typeof auction.currentPerK === "number" ? auction.currentPerK * 1000 : null;
-  bits.push(`الريت **${fmtNum(perMillion)}** لكل مليون ضرر`);
-  bits.push(`العقد **${damageSize(auction.minimumDamage)}** ضرر`);
-  if (typeof auction.budget === "number") bits.push(`الميزانية **${fmtNum(auction.budget)}**`);
-  const ends = deadline(auction.expiresAt);
-  if (ends) bits.push(`ينتهي ${ends}`);
-
-  if (muId) {
-    if (isWinning(auction, muId)) {
-      bits.push("كسبتوه ✅");
-    } else {
-      if (names.winner) bits.push(`كسبه **${sanitise(names.winner)}**`);
-      bits.push("مقدّمين عليه");
-    }
-  } else if (names.winner) {
-    bits.push(`مع **${sanitise(names.winner)}**`);
-  }
-
-  if (auction.professionalsOnly === true) bits.push("محترفين بس");
-  return bits.join(" · ");
+  return [
+    `عقد **${fmtNum(perMillion)}** في المليون`,
+    `**${damageSize(auction.minimumDamage)}** ضرر`,
+    battleLink(auction) || "مفيش لينك معركة للعقد ده",
+  ].join("\n");
 }
 
-// Split message bodies so each stays under Discord's 2000-character limit.
-function buildMessages(head, lines) {
-  const messages = [];
-  let current = head;
-  for (const line of lines) {
-    if (current.length + 1 + line.length > 1800) {
-      messages.push(current);
-      current = line;
-    } else {
-      current = current ? `${current}\n${line}` : line;
-    }
-  }
-  if (current) messages.push(current);
-  return messages;
+// The pill message stands alone: the role mention and the pill line, nothing else.
+function pillMessage(config) {
+  const roleMention = config.roleId ? `<@&${config.roleId}>` : "";
+  return [roleMention, `⏰ **الساعة ${config.hour}** — خذو البيل واضربو ساعة بساعة`].filter(Boolean).join(" ");
 }
+
+// ---------- sending ----------
 
 // kind: "contracts" or "pill" — each one has its own room and its own secret.
 function webhookFor(kind) {
@@ -254,9 +184,13 @@ function webhookFor(kind) {
   return url;
 }
 
-async function postMessages(messages, kind, allowedMentions) {
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function postMessages(messages, kind, allowedMentions, delayMs = 0) {
   const webhook = webhookFor(kind);
-  for (const content of messages) {
+  for (let i = 0; i < messages.length; i++) {
+    const content = messages[i];
+    if (i > 0 && delayMs > 0) await sleep(delayMs);
     if (DRY_RUN) {
       console.log(`--- MESSAGE to ${kind} (${content.length} chars) ---\n${content}\n`);
       continue;
@@ -302,24 +236,9 @@ async function main() {
 
   const allAuctions = await fetchActiveAuctions();
   const auctions = allAuctions.filter((a) => involvesMu(a, config.muId));
-  auctions.sort((a, b) => (b.currentPerK || 0) - (a.currentPerK || 0));
 
-  const names = new Map();
-  for (const auction of auctions) {
-    const [country, winner] = await Promise.all([
-      countryName(auction.forCountry),
-      muName(auction.currentWinner),
-    ]);
-    names.set(auction._id, { country, winner });
-  }
-
-  const lines = auctions.map((a) => contractLine(a, names.get(a._id), config.muId));
   // Only the configured role may ever be pinged; nothing in the text can add another mention.
-  const contractsAllowedMentions = { parse: [] };
-  const pillAllowedMentions = { parse: [], roles: config.roleId ? [config.roleId] : [] };
-  const roleMention = config.roleId ? `<@&${config.roleId}>` : "";
-  const unitLabel = config.muName ? sanitise(config.muName) : "الوحدة";
-  const unitSuffix = config.muId ? ` لـ **${unitLabel}**` : "";
+  const allowedMentions = { parse: [], roles: config.roleId ? [config.roleId] : [] };
   const scope = config.muId
     ? `only ${config.muName || config.muId} (${auctions.length} of ${allAuctions.length} live auctions involve it)`
     : `all auctions (no MU filter)`;
@@ -332,45 +251,28 @@ async function main() {
   const failures = [];
   let contractsDone = true;
 
-  // 1. Contracts that appeared since the last run -> contracts room.
+  // 1. Contracts that appeared since the last run -> contracts room, one message each.
   const seen = new Set(state.seenIds);
   const fresh = auctions.filter((a) => !seen.has(a._id));
   if (config.postNewContracts && fresh.length > 0) {
-    const head = fresh.length === 1
-      ? `🆕 **عقد جديد**${unitSuffix}`
-      : `🆕 **${fresh.length} عقود جديدة**${unitSuffix}`;
     try {
-      await postMessages(
-        buildMessages(head, fresh.map((a) => contractLine(a, names.get(a._id), config.muId))),
-        "contracts",
-        contractsAllowedMentions
-      );
+      // Sent one after another so a busy cycle stays inside Discord's webhook rate limit.
+      await postMessages(fresh.map(contractMessage), "contracts", allowedMentions, 700);
     } catch (err) {
       contractsDone = false;
       failures.push(err.message);
     }
   }
 
-  // 2. The ping at the hour the admin set -> pill room, with the role mention.
+  // 2. The pill at the hour the admin set -> pill room, the mention and the pill line only.
   const isPingHour = now.hour === config.hour;
   const isCatchUp = now.hour > config.hour && now.hour <= config.hour + CATCH_UP_HOURS;
   if ((isPingHour || isCatchUp) && state.lastPingDate !== now.date) {
-    const head = [roleMention, `⏰ **الساعة ${config.hour}** — خذو البيل واضربو ساعة بساعة`]
-      .filter(Boolean)
-      .join(" ");
-    const body = auctions.length
-      ? [
-          config.muId
-            ? `**عقود ${unitLabel} الشغالة دلوقتي (${auctions.length}):**`
-            : `**العقود الشغالة دلوقتي (${auctions.length}):**`,
-          ...lines,
-        ]
-      : [config.muId ? `**مفيش عقود لـ ${unitLabel} دلوقتي.**` : "**مفيش عقود شغالة دلوقتي.**"];
-    if (!isPingHour) body.push("_(الورك فلو اتأخر شوية، دي آخر عقود شغالة)_");
+    if (!isPingHour) console.log(`catch-up ping: the ${config.hour}:00 run was missed, sending now`);
     try {
-      await postMessages(buildMessages(head, body), "pill", pillAllowedMentions);
+      await postMessages([pillMessage(config)], "pill", allowedMentions);
       state.lastPingDate = now.date;
-      console.log(`ping posted for ${now.date}`);
+      console.log(`pill posted for ${now.date}`);
     } catch (err) {
       failures.push(err.message);
     }
