@@ -154,8 +154,10 @@ function battleLink(auction) {
   return `${BATTLE_URL_BASE}${id}`;
 }
 
-const BOX_TOP = "╔══════════════════════════╗";
-const BOX_BOTTOM = "╚══════════════════════════╝";
+// Box width, in characters between the corners. Both messages use the same box.
+const BOX_WIDTH = 30;
+const BOX_TOP = `╔${"═".repeat(BOX_WIDTH)}╗`;
+const BOX_BOTTOM = `╚${"═".repeat(BOX_WIDTH)}╝`;
 
 function boxed(title) {
   return [BOX_TOP, title, BOX_BOTTOM].join("\n");
@@ -174,7 +176,7 @@ function hour12(hour) {
 function contractMessage(auction) {
   const perMillion = typeof auction.currentPerK === "number" ? auction.currentPerK * 1000 : null;
   return [
-    boxed(" 🚨 STRIKE CONTRACT ALERT 🚨"),
+    boxed("   🚨 STRIKE CONTRACT ALERT 🚨"),
     "",
     `> 📜 **العقد:** \`${fmtNum(perMillion)} في المليون\``,
     `> 💥 **الضرر المطلوب:** \`${damageSize(auction.minimumDamage)}\``,
@@ -188,7 +190,7 @@ function contractMessage(auction) {
 function pillMessage(config) {
   const roleMention = config.roleId ? `<@&${config.roleId}>` : "";
   const lines = [
-    boxed(" ⏰ STRIKE PILL TIME ⏰"),
+    boxed("   ⏰ STRIKE PILL TIME ⏰"),
     "",
     `> ⏰ **الساعة ${hour12(config.hour)}** — خذو البيل واضربو ساعة بساعة`,
   ];
