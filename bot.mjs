@@ -35,6 +35,8 @@ const DEFAULT_CONFIG = {
   muName: "",
   postNewContracts: false,
   followUpMinutes: 45,
+  minMinutesLeft: 2,
+  wonWindowMinutes: 120,
 };
 
 // Verified against the game's own frontend: the router has the route /battle/[battleId]
@@ -69,6 +71,14 @@ function loadConfig() {
   cfg.followUpMinutes = Number(cfg.followUpMinutes);
   if (!Number.isInteger(cfg.followUpMinutes) || cfg.followUpMinutes < 0 || cfg.followUpMinutes > 720) {
     throw new Error(`config.json: "followUpMinutes" must be a whole number from 0 to 720 (got ${parsed.followUpMinutes})`);
+  }
+  cfg.minMinutesLeft = Number(cfg.minMinutesLeft);
+  if (!Number.isFinite(cfg.minMinutesLeft) || cfg.minMinutesLeft < 0) {
+    throw new Error(`config.json: "minMinutesLeft" must be a number of minutes, 0 or more (got ${parsed.minMinutesLeft})`);
+  }
+  cfg.wonWindowMinutes = Number(cfg.wonWindowMinutes);
+  if (!Number.isFinite(cfg.wonWindowMinutes) || cfg.wonWindowMinutes < 0) {
+    throw new Error(`config.json: "wonWindowMinutes" must be a number of minutes, 0 or more (got ${parsed.wonWindowMinutes})`);
   }
   cfg.muId = cfg.muId ? String(cfg.muId).trim() : "";
   cfg.muName = cfg.muName ? String(cfg.muName).trim() : "";
@@ -112,11 +122,11 @@ async function trpc(procedure, input) {
   return json?.result?.data;
 }
 
-async function fetchActiveAuctions() {
+async function fetchAuctionsByStatus(status) {
   const byId = new Map();
   let cursor = null;
   for (let page = 0; page < MAX_PAGES; page++) {
-    const input = { status: "active", limit: 50 };
+    const input = { status, limit: 50 };
     if (cursor) input.cursor = cursor;
     const data = await trpc("mercenaryContractAuction.getPaginatedAuctions", input);
     const items = Array.isArray(data?.items) ? data.items : [];
@@ -129,13 +139,18 @@ async function fetchActiveAuctions() {
 
 // ---------- MU membership ----------
 
-// A mercenary contract auction is issued for a country, never for an MU. An MU only ever
-// appears on it as the current winner or as one of the bidders, so "my unit's contracts"
-// means: this MU is winning it, or this MU has bid on it.
-function involvesMu(auction, muId) {
-  if (!muId) return true;
-  if (auction.currentWinner === muId) return true;
-  return Array.isArray(auction.bids) && auction.bids.some((bid) => bid && bid.mu === muId);
+// A mercenary contract auction is issued for a country, never for an MU. The MU only shows
+// up as the current winner or as one of the bidders, and the alert is for the moment the
+// contract is OURS, so only the winner counts. Bidding without holding it is not an alert.
+function holdsContract(auction, muId) {
+  return Boolean(muId) && auction.currentWinner === muId;
+}
+
+// A won auction is the moment the contract is awarded. Only recent ones count, so the first
+// run does not replay the whole history.
+function recentlyWon(auction, windowMinutes) {
+  const at = Date.parse(auction.updatedAt || auction.expiresAt || "");
+  return Number.isFinite(at) && Date.now() - at <= windowMinutes * 60000;
 }
 
 // ---------- message building ----------
@@ -155,6 +170,27 @@ function damageLabel(damage) {
   return String(damage);
 }
 
+// Minutes left before the auction closes. Negative means it is already over.
+function minutesLeft(auction) {
+  const ms = Date.parse(auction.expiresAt || "");
+  if (!Number.isFinite(ms)) return null;
+  return (ms - Date.now()) / 60000;
+}
+
+function remainingLabel(minutes) {
+  const m = Math.floor(minutes);
+  if (m < 1) return "أقل من دقيقة";
+  if (m < 60) {
+    if (m === 1) return "دقيقة";
+    if (m === 2) return "دقيقتين";
+    return `${m} دقايق`;
+  }
+  const h = Math.floor(m / 60);
+  const rest = m % 60;
+  const hours = h === 1 ? "ساعة" : h === 2 ? "ساعتين" : `${h} ساعات`;
+  return rest ? `${hours} و${rest} دقيقة` : hours;
+}
+
 function battleLink(auction) {
   const id = typeof auction.battle === "string" ? auction.battle.trim() : "";
   if (!/^[a-f0-9]{24}$/i.test(id)) return null;
@@ -165,12 +201,14 @@ function battleLink(auction) {
 // and the battle link.
 function contractMessage(auction, config) {
   const perMillion = typeof auction.currentPerK === "number" ? auction.currentPerK * 1000 : null;
+  const left = minutesLeft(auction);
   return [
     config.roleId ? `<@&${config.roleId}>` : null,
     "**🚨 STRIKE CONTRACT ALERT 🚨**",
     "",
     `> 📜 العقد: **${fmtNum(perMillion)} في المليون** 🔥`,
     `> 💥 الضرر المطلوب: **${damageLabel(auction.minimumDamage)}** ⚡`,
+    ...(left !== null && left > 0 ? [`> ⏳ باقي ${remainingLabel(left)}`] : []),
     "",
     "🔗 لينك المعركة:",
     battleLink(auction) || "مفيش لينك معركة للعقد ده",
@@ -287,16 +325,23 @@ async function main() {
   const state = loadState();
   const now = localNow(config.timezone);
 
-  const allAuctions = await fetchActiveAuctions();
-  const auctions = allAuctions.filter((a) => involvesMu(a, config.muId));
+  const liveAuctions = await fetchAuctionsByStatus("active");
+  // A contract becomes ours either while the auction is still open (we are the current
+  // winner) or at the moment it closes as "won". Both are the same event for the unit, so
+  // both are polled; bidding without holding the auction is not an alert.
+  const wonAuctions = config.muId ? await fetchAuctionsByStatus("won") : [];
+  const held = config.muId
+    ? [...liveAuctions, ...wonAuctions].filter((a) => holdsContract(a, config.muId))
+    : liveAuctions;
 
   // Only the configured role may ever be pinged; nothing in the text can add another mention.
   const allowedMentions = { parse: [], roles: config.roleId ? [config.roleId] : [] };
+  const openHeld = held.filter((a) => (minutesLeft(a) ?? 0) > 0).length;
   const scope = config.muId
-    ? `only ${config.muName || config.muId} (${auctions.length} of ${allAuctions.length} live auctions involve it)`
-    : `all auctions (no MU filter)`;
+    ? `only contracts held by ${config.muName || config.muId} (${held.length} held: ${openHeld} still open, ${held.length - openHeld} just awarded)`
+    : `all live auctions (no MU filter)`;
   console.log(
-    `${allAuctions.length} live auction(s), posting ${scope}; local time ${now.date} ${String(now.hour).padStart(2, "0")}:${String(now.minute).padStart(2, "0")} ${config.timezone}; ping hour ${config.hour}`
+    `${liveAuctions.length} live + ${wonAuctions.length} won auction(s); posting ${scope}; local time ${now.date} ${String(now.hour).padStart(2, "0")}:${String(now.minute).padStart(2, "0")} ${config.timezone}; ping hour ${config.hour}`
   );
 
   // Each room is independent: one failing never redirects its message to the other room,
@@ -306,7 +351,21 @@ async function main() {
 
   // 1. Contracts that appeared since the last run -> contracts room, one message each.
   const seen = new Set(state.seenIds);
-  const fresh = auctions.filter((a) => !seen.has(a._id));
+  const unseen = held.filter((a) => !seen.has(a._id));
+  // Two reasons to drop an auction: it is already over (the API can hand back a row that is
+  // still "active" but past expiresAt, and a late run can pick one up with seconds left), or
+  // it closed long ago and would only be history.
+  // On the very first run there is no history, so a wide window would dump every recent win
+  // into the room at once; keep it short until the state file has something in it.
+  const wonWindow = state.seenIds.length === 0 ? Math.min(config.wonWindowMinutes, 15) : config.wonWindowMinutes;
+  const fresh = unseen.filter((a) => {
+    const left = minutesLeft(a);
+    if (left !== null && left <= 0) return recentlyWon(a, wonWindow);
+    return left === null || left >= config.minMinutesLeft;
+  });
+  if (unseen.length > fresh.length) {
+    console.log(`skipped ${unseen.length - fresh.length} auction(s): under ${config.minMinutesLeft} min left, or won more than ${wonWindow} min ago`);
+  }
   if (config.postNewContracts && fresh.length > 0) {
     try {
       // Sent one after another so a busy cycle stays inside Discord's webhook rate limit.
@@ -367,7 +426,13 @@ async function main() {
   // Keep only ids that are live right now, so the file cannot grow forever.
   // Only remember them once the contracts room actually took the message, so a failed
   // post is retried on the next run instead of being silently swallowed.
-  if (contractsDone) state.seenIds = auctions.map((a) => a._id);
+  // Keep a bounded history of the ids actually announced, not the whole feed: a contract
+  // that drops out of the feed and comes back is not announced twice, and one that was
+  // skipped for being nearly over can still be announced later if it becomes ours.
+  if (contractsDone && config.postNewContracts && fresh.length > 0) {
+    const merged = [...new Set([...state.seenIds, ...fresh.map((a) => a._id)])];
+    state.seenIds = merged.slice(-300);
+  }
   saveState(state);
 
   if (failures.length > 0) throw new Error(failures.join(" | "));
