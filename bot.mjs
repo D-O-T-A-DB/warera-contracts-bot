@@ -155,15 +155,6 @@ function battleLink(auction) {
   return `${BATTLE_URL_BASE}${id}`;
 }
 
-// The scheduled hour is 24-hour (16); the message reads 12-hour (4). Midnight becomes 12,
-// noon stays 12, and morning hours carry a word so "4" is never ambiguous.
-function hour12(hour) {
-  const h = ((hour + 11) % 12) + 1;
-  if (hour === 0) return `${h} بالليل`;
-  if (hour < 12) return `${h} الصبح`;
-  return `${h}`;
-}
-
 // One contract = one message: rate per million, damage in millions, battle link.
 function contractMessage(auction) {
   const perMillion = typeof auction.currentPerK === "number" ? auction.currentPerK * 1000 : null;
@@ -178,13 +169,14 @@ function contractMessage(auction) {
   ].join("\n");
 }
 
-// The pill stands alone: the role mention on its own line, the header, then the pill line.
+// The pill stands alone: the role mention on its own line, the header, then the two lines.
 function pillMessage(config) {
   return [
     config.roleId ? `<@&${config.roleId}>` : null,
     "**⏰ وقت البيل ⏰**",
     "",
-    `> ⏰ **الساعة ${hour12(config.hour)}** — خذو البيل واضربو ساعة بساعة`,
+    "> متنساش البيل يا رجاله",
+    "> خذ البيل واضرب ساعة بساعة لحد ما نجيب عقد لو متاح",
   ]
     .filter((line) => line !== null)
     .join("\n");
