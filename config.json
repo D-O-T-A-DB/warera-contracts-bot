@@ -5,5 +5,7 @@
   "muId": "69c11d7274ad0eb06aaaf8a0",
   "muName": "Strike force",
   "postNewContracts": true,
-  "followUpMinutes": 45
+  "followUpMinutes": 45,
+  "minMinutesLeft": 2,
+  "wonWindowMinutes": 120
 }
