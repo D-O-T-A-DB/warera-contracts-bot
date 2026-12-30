@@ -169,14 +169,17 @@ function contractMessage(auction) {
   ].join("\n");
 }
 
+// The server's own pill emoji, passed through literally so Discord renders it.
+const PILL_EMOJI = "<:324_pill:1525209867705516064>";
+
 // The pill stands alone: the role mention on its own line, the header, then the two lines.
 function pillMessage(config) {
   return [
     config.roleId ? `<@&${config.roleId}>` : null,
-    "**⏰ وقت البيل ⏰**",
+    `# ${PILL_EMOJI} BILL TIME ${PILL_EMOJI}`,
     "",
-    "> متنساش البيل يا رجاله",
-    "> خذ البيل واضرب ساعة بساعة لحد ما نجيب عقد لو متاح",
+    "> 💊 **مننساش البيل يا رجاله**",
+    "> ⚔️ خذ البيل واضرب **ساعة بساعة** لحد ما نجيب عقد لو متاح 🔥",
   ]
     .filter((line) => line !== null)
     .join("\n");
