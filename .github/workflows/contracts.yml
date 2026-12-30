@@ -53,6 +53,9 @@ jobs:
           DISCORD_ROLE_ID: ${{ secrets.DISCORD_ROLE_ID }}
         run: node bot.mjs
       - name: Save state back to the repo
+        # Always: a run that fails after posting still has to record what it posted,
+        # otherwise the next run posts the same thing again.
+        if: always()
         run: |
           if [ -z "$(git status --porcelain state.json)" ]; then
             echo "state.json unchanged"
