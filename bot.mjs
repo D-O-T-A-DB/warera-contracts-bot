@@ -221,8 +221,9 @@ function webhookFor(kind) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function postMessages(messages, kind, allowedMentions, delayMs = 0) {
+async function postMessages(messages, kind, allowedMentions, delayMs = 0, expectedRoleId = "") {
   const webhook = webhookFor(kind);
+  const warnings = [];
   for (let i = 0; i < messages.length; i++) {
     const content = messages[i];
     if (i > 0 && delayMs > 0) await sleep(delayMs);
@@ -230,7 +231,9 @@ async function postMessages(messages, kind, allowedMentions, delayMs = 0) {
       console.log(`--- MESSAGE to ${kind} (${content.length} chars) ---\n${content}\n`);
       continue;
     }
-    const res = await fetch(webhook, {
+    // wait=true makes Discord return the created message, so the mention can be verified
+    // from mention_roles instead of assumed.
+    const res = await fetch(`${webhook}?wait=true`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ content, username: WEBHOOK_USERNAME, allowed_mentions: allowedMentions }),
@@ -240,8 +243,19 @@ async function postMessages(messages, kind, allowedMentions, delayMs = 0) {
       const detail = await res.text().catch(() => "");
       throw new Error(`${kind} webhook -> HTTP ${res.status} ${detail.slice(0, 200)}`);
     }
-    console.log(`posted a message to ${kind} (${content.length} chars)`);
+    const created = await res.json().catch(() => null);
+    const mentioned = Array.isArray(created?.mention_roles) ? created.mention_roles : null;
+    if (mentioned) console.log(`posted a message to ${kind} (${content.length} chars); mention_roles=[${mentioned.join(",")}]`);
+    else console.log(`posted a message to ${kind} (${content.length} chars); webhook returned no message body, mention not verified`);
+    if (expectedRoleId && mentioned && !mentioned.includes(expectedRoleId)) {
+      // The message is already in the room, so this is not a retry: report it and move on.
+      warnings.push(
+        `${kind} posted but Discord did not mention role ${expectedRoleId} (mention_roles came back empty). ` +
+          `Check the role exists in the server that owns this webhook and that it allows @mention.`
+      );
+    }
   }
+  return warnings;
 }
 
 function localNow(timeZone) {
@@ -292,7 +306,8 @@ async function main() {
   if (config.postNewContracts && fresh.length > 0) {
     try {
       // Sent one after another so a busy cycle stays inside Discord's webhook rate limit.
-      await postMessages(fresh.map(contractMessage), "contracts", allowedMentions, 700);
+      const contractWarnings = await postMessages(fresh.map(contractMessage), "contracts", allowedMentions, 700);
+      failures.push(...contractWarnings);
     } catch (err) {
       contractsDone = false;
       failures.push(err.message);
@@ -304,11 +319,15 @@ async function main() {
   const isCatchUp = now.hour > config.hour && now.hour <= config.hour + CATCH_UP_HOURS;
   let pillJustSent = false;
   if ((isPingHour || isCatchUp) && state.lastPingDate !== now.date) {
-    if (!isPingHour) console.log(`catch-up ping: the ${config.hour}:00 run was missed, sending now`);
+    if (!isPingHour) {
+      const lateMin = now.hour * 60 + now.minute - config.hour * 60;
+      console.log(`catch-up ping: the ${config.hour}:00 run was missed, sending ${lateMin} min late`);
+    }
     try {
-      await postMessages([pillMessage(config)], "pill", allowedMentions);
+      const pillWarnings = await postMessages([pillMessage(config)], "pill", allowedMentions, 0, config.roleId);
       state.lastPingDate = now.date;
       pillJustSent = true;
+      failures.push(...pillWarnings);
       console.log(`pill posted for ${now.date}`);
     } catch (err) {
       failures.push(err.message);
@@ -324,8 +343,9 @@ async function main() {
   const followUpDue = sinceDue <= CATCH_UP_HOURS * 60;
   if (followUpDue && !pillJustSent && state.lastFollowUpDate !== now.date) {
     try {
-      await postMessages([followUpMessage(config)], "pill", allowedMentions);
+      const followWarnings = await postMessages([followUpMessage(config)], "pill", allowedMentions, 0, config.roleId);
       state.lastFollowUpDate = now.date;
+      failures.push(...followWarnings);
       console.log(`follow-up posted for ${now.date} (${config.followUpMinutes} min after ${config.hour}:00)`);
     } catch (err) {
       failures.push(err.message);
