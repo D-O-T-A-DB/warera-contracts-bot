@@ -161,10 +161,12 @@ function battleLink(auction) {
   return `${BATTLE_URL_BASE}${id}`;
 }
 
-// One contract = one message: rate per million, damage in millions, battle link.
-function contractMessage(auction) {
+// One contract = one message: the role mention, then rate per million, damage in millions
+// and the battle link.
+function contractMessage(auction, config) {
   const perMillion = typeof auction.currentPerK === "number" ? auction.currentPerK * 1000 : null;
   return [
+    config.roleId ? `<@&${config.roleId}>` : null,
     "**🚨 STRIKE CONTRACT ALERT 🚨**",
     "",
     `> 📜 العقد: **${fmtNum(perMillion)} في المليون** 🔥`,
@@ -172,7 +174,9 @@ function contractMessage(auction) {
     "",
     "🔗 لينك المعركة:",
     battleLink(auction) || "مفيش لينك معركة للعقد ده",
-  ].join("\n");
+  ]
+    .filter((line) => line !== null)
+    .join("\n");
 }
 
 // The server's own pill emoji, passed through literally so Discord renders it.
@@ -306,8 +310,16 @@ async function main() {
   if (config.postNewContracts && fresh.length > 0) {
     try {
       // Sent one after another so a busy cycle stays inside Discord's webhook rate limit.
-      const contractWarnings = await postMessages(fresh.map(contractMessage), "contracts", allowedMentions, 700);
-      failures.push(...contractWarnings);
+      const contractWarnings = await postMessages(
+        fresh.map((auction) => contractMessage(auction, config)),
+        "contracts",
+        allowedMentions,
+        700,
+        config.roleId
+      );
+      // A contract whose mention did not register is worth knowing about, but it must not
+      // turn the run red: the contract itself is posted and the next ones will follow.
+      for (const warning of contractWarnings) console.warn(`WARNING: ${warning}`);
     } catch (err) {
       contractsDone = false;
       failures.push(err.message);
