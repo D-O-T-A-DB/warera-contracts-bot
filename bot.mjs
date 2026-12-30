@@ -155,26 +155,6 @@ function battleLink(auction) {
   return `${BATTLE_URL_BASE}${id}`;
 }
 
-// Box width, in characters between the corners. Both messages use the same box.
-const BOX_WIDTH = 30;
-const BOX_TOP = `╔${"═".repeat(BOX_WIDTH)}╗`;
-const BOX_BOTTOM = `╚${"═".repeat(BOX_WIDTH)}╝`;
-
-// The box lives inside a fenced code block so Discord preserves the leading spaces.
-// Measure title width by code point, counting each title emoji as two monospace columns.
-function displayWidth(text) {
-  let width = 0;
-  for (const char of text) {
-    width += char.codePointAt(0) >= 0x2190 ? 2 : 1;
-  }
-  return width;
-}
-
-function boxed(title) {
-  const pad = " ".repeat(Math.max(0, Math.round((BOX_WIDTH - displayWidth(title)) / 2)));
-  return ["```", BOX_TOP, `${pad}${title}`, BOX_BOTTOM, "```"].join("\n");
-}
-
 // The scheduled hour is 24-hour (16); the message reads 12-hour (4). Midnight becomes 12,
 // noon stays 12, and morning hours carry a word so "4" is never ambiguous.
 function hour12(hour) {
@@ -188,7 +168,7 @@ function hour12(hour) {
 function contractMessage(auction) {
   const perMillion = typeof auction.currentPerK === "number" ? auction.currentPerK * 1000 : null;
   return [
-    boxed("🚨 STRIKE CONTRACT ALERT 🚨"),
+    "**🚨 STRIKE CONTRACT ALERT 🚨**",
     "",
     `> 📜 Contract: **${fmtNum(perMillion)}/M** 🔥`,
     `> 💥 Damage Required: **${damageCompact(auction.minimumDamage)}** ⚡`,
@@ -198,11 +178,11 @@ function contractMessage(auction) {
   ].join("\n");
 }
 
-// The pill stands alone: the role mention on its own line, the box, then the pill line.
+// The pill stands alone: the role mention on its own line, the header, then the pill line.
 function pillMessage(config) {
   return [
     config.roleId ? `<@&${config.roleId}>` : null,
-    boxed("⏰ STRIKE PILL TIME ⏰"),
+    "**⏰ STRIKE PILL TIME ⏰**",
     "",
     `> ⏰ **الساعة ${hour12(config.hour)}** — خذو البيل واضربو ساعة بساعة`,
   ]
