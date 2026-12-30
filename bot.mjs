@@ -139,13 +139,13 @@ function fmtNum(n) {
   return String(Math.round(n * 100) / 100);
 }
 
-// Compact damage for the message: 20,000,000 -> "20M", 500,000 -> "500K".
-function damageCompact(damage) {
+// Damage in Arabic words: 20,000,000 -> "20 مليون", 500,000 -> "500 ألف".
+function damageLabel(damage) {
   if (typeof damage !== "number" || !Number.isFinite(damage) || damage <= 0) return "?";
   const millions = damage / 1e6;
-  if (millions >= 1) return `${fmtNum(millions)}M`;
+  if (millions >= 1) return `${fmtNum(millions)} مليون`;
   const thousands = damage / 1e3;
-  if (thousands >= 1) return `${fmtNum(thousands)}K`;
+  if (thousands >= 1) return `${fmtNum(thousands)} ألف`;
   return String(damage);
 }
 
@@ -170,10 +170,10 @@ function contractMessage(auction) {
   return [
     "**🚨 STRIKE CONTRACT ALERT 🚨**",
     "",
-    `> 📜 Contract: **${fmtNum(perMillion)}/M** 🔥`,
-    `> 💥 Damage Required: **${damageCompact(auction.minimumDamage)}** ⚡`,
+    `> 📜 العقد: **${fmtNum(perMillion)} في المليون** 🔥`,
+    `> 💥 الضرر المطلوب: **${damageLabel(auction.minimumDamage)}** ⚡`,
     "",
-    "🔗 Battle Link:",
+    "🔗 لينك المعركة:",
     battleLink(auction) || "مفيش لينك معركة للعقد ده",
   ].join("\n");
 }
@@ -182,7 +182,7 @@ function contractMessage(auction) {
 function pillMessage(config) {
   return [
     config.roleId ? `<@&${config.roleId}>` : null,
-    "**⏰ STRIKE PILL TIME ⏰**",
+    "**⏰ وقت البيل ⏰**",
     "",
     `> ⏰ **الساعة ${hour12(config.hour)}** — خذو البيل واضربو ساعة بساعة`,
   ]
