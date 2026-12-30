@@ -1,0 +1,58 @@
+name: WarEra pill ping
+
+# GitHub's scheduler is not punctual: on a quiet public repo the "every 5 minutes" workflow
+# has been running roughly every 45-50 minutes, which is how the 16:00 pill slot got skipped
+# on 2026-12-30. This workflow exists only to give the daily pill several shots inside the
+# hour. The bot posts at most one pill and one follow-up per day, so extra runs do nothing.
+
+on:
+  schedule:
+    # 14:00 UTC = 16:00 Africa/Cairo. Shots every 15 minutes across the pill hour and the
+    # hour after it, so a skipped slot still lands, and the follow-up gets its own chances.
+    - cron: "0 14 * * *"
+    - cron: "15 14 * * *"
+    - cron: "30 14 * * *"
+    - cron: "45 14 * * *"
+    - cron: "0 15 * * *"
+    - cron: "15 15 * * *"
+    - cron: "30 15 * * *"
+    - cron: "45 15 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: warera-mu-contracts
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run the bot
+        env:
+          DISCORD_WEBHOOK_CONTRACTS: ${{ secrets.DISCORD_WEBHOOK_CONTRACTS }}
+          DISCORD_WEBHOOK_PILL: ${{ secrets.DISCORD_WEBHOOK_PILL }}
+          DISCORD_ROLE_ID: ${{ secrets.DISCORD_ROLE_ID }}
+        run: node bot.mjs
+
+      - name: Save state back to the repo
+        run: |
+          if [ -z "$(git status --porcelain state.json)" ]; then
+            echo "state.json unchanged"
+            exit 0
+          fi
+          git config user.name "warera-contract-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state.json
+          git commit -m "state: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+          git push
