@@ -5,8 +5,8 @@
 // Two rooms, two webhooks:
 //   DISCORD_WEBHOOK_CONTRACTS -> one plain message per contract: rate per million,
 //                                damage in millions, battle link
-//   DISCORD_WEBHOOK_PILL      -> one plain message at the hour the admin set: the role
-//                                mention and the pill line, nothing else
+//   DISCORD_WEBHOOK_PILL      -> the pill at the hour the admin set, and a second reminder
+//                                followUpMinutes later, each with the role mention
 // Each message goes only to its own webhook. If that webhook is missing or malformed the
 // message fails loudly and is never sent to the other room.
 //
@@ -34,6 +34,7 @@ const DEFAULT_CONFIG = {
   muId: "",
   muName: "",
   postNewContracts: false,
+  followUpMinutes: 45,
 };
 
 // Verified against the game's own frontend: the router has the route /battle/[battleId]
@@ -65,21 +66,26 @@ function loadConfig() {
     cfg.roleId = "";
   }
   cfg.roleId = cfg.roleId ? String(cfg.roleId).trim() : "";
+  cfg.followUpMinutes = Number(cfg.followUpMinutes);
+  if (!Number.isInteger(cfg.followUpMinutes) || cfg.followUpMinutes < 0 || cfg.followUpMinutes > 720) {
+    throw new Error(`config.json: "followUpMinutes" must be a whole number from 0 to 720 (got ${parsed.followUpMinutes})`);
+  }
   cfg.muId = cfg.muId ? String(cfg.muId).trim() : "";
   cfg.muName = cfg.muName ? String(cfg.muName).trim() : "";
   return cfg;
 }
 
 function loadState() {
-  if (!existsSync(STATE_PATH)) return { seenIds: [], lastPingDate: "" };
+  if (!existsSync(STATE_PATH)) return { seenIds: [], lastPingDate: "", lastFollowUpDate: "" };
   try {
     const s = JSON.parse(readFileSync(STATE_PATH, "utf8"));
     return {
       seenIds: Array.isArray(s.seenIds) ? s.seenIds.filter((x) => typeof x === "string") : [],
       lastPingDate: typeof s.lastPingDate === "string" ? s.lastPingDate : "",
+      lastFollowUpDate: typeof s.lastFollowUpDate === "string" ? s.lastFollowUpDate : "",
     };
   } catch {
-    return { seenIds: [], lastPingDate: "" };
+    return { seenIds: [], lastPingDate: "", lastFollowUpDate: "" };
   }
 }
 
@@ -185,6 +191,19 @@ function pillMessage(config) {
     .join("\n");
 }
 
+// The reminder that goes out after the pill, in its own style.
+function followUpMessage(config) {
+  return [
+    config.roleId ? `<@&${config.roleId}>` : null,
+    `# ⏳ ${PILL_EMOJI} لسه مخدتش البيل؟`,
+    "",
+    "> 💊 لو لسه مخدتش البيل، خده دلوقتي",
+    "> ⚔️ واضرب **ساعة بساعة** لحد ما نجيب عقد",
+  ]
+    .filter((line) => line !== null)
+    .join("\n");
+}
+
 // ---------- sending ----------
 
 // kind: "contracts" or "pill" — each one has its own room and its own secret.
@@ -283,12 +302,31 @@ async function main() {
   // 2. The pill at the hour the admin set -> pill room, the mention and the pill line only.
   const isPingHour = now.hour === config.hour;
   const isCatchUp = now.hour > config.hour && now.hour <= config.hour + CATCH_UP_HOURS;
+  let pillJustSent = false;
   if ((isPingHour || isCatchUp) && state.lastPingDate !== now.date) {
     if (!isPingHour) console.log(`catch-up ping: the ${config.hour}:00 run was missed, sending now`);
     try {
       await postMessages([pillMessage(config)], "pill", allowedMentions);
       state.lastPingDate = now.date;
+      pillJustSent = true;
       console.log(`pill posted for ${now.date}`);
+    } catch (err) {
+      failures.push(err.message);
+    }
+  }
+
+  // 3. The reminder a configurable number of minutes later -> pill room, once a day.
+  // Measured from the configured hour, with the same catch-up window as the pill itself.
+  const nowMinutes = now.hour * 60 + now.minute;
+  const dueMinutes = (config.hour * 60 + config.followUpMinutes) % 1440;
+  let sinceDue = nowMinutes - dueMinutes;
+  if (sinceDue < 0) sinceDue += 1440;
+  const followUpDue = sinceDue <= CATCH_UP_HOURS * 60;
+  if (followUpDue && !pillJustSent && state.lastFollowUpDate !== now.date) {
+    try {
+      await postMessages([followUpMessage(config)], "pill", allowedMentions);
+      state.lastFollowUpDate = now.date;
+      console.log(`follow-up posted for ${now.date} (${config.followUpMinutes} min after ${config.hour}:00)`);
     } catch (err) {
       failures.push(err.message);
     }
