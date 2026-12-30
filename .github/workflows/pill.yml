@@ -45,6 +45,7 @@ jobs:
         run: node bot.mjs
 
       - name: Save state back to the repo
+        if: always()
         run: |
           if [ -z "$(git status --porcelain state.json)" ]; then
             echo "state.json unchanged"
